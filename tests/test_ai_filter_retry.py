@@ -49,7 +49,7 @@ def test_empty_length_response_recovers_37_items_in_same_run(capsys):
     recovered = [response(json.dumps([
         {"id": t["id"], "tag_id": 1, "score": .9} for t in batch
     ])) for batch in (items[:18], items[18:])]
-    with patch("trendradar.ai.client.completion", side_effect=[
+    with patch("litellm.completion", side_effect=[
         response("", "length", 5000), *recovered,
     ]) as completion:
         results, hot_ids, rss_ids = pipeline()._classify_batches(
@@ -67,7 +67,7 @@ def test_bad_response_and_request_error_use_same_bounded_recovery(bad_response):
     items = news(4)
     ai = ai_filter()
     first = bad_response if isinstance(bad_response, Exception) else response(bad_response)
-    with patch("trendradar.ai.client.completion", side_effect=[
+    with patch("litellm.completion", side_effect=[
         first, response("[]"), response("[]"),
     ]) as completion:
         results, hot_ids, _ = pipeline()._classify_batches(
