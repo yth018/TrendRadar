@@ -1,0 +1,17 @@
+[Unit]
+Description=TrendRadar private briefing reader
+
+[Service]
+WorkingDirectory=/srv/trendradar
+Environment=PYTHONPATH=/srv/trendradar/vendor
+ExecStart=/usr/bin/python3 -B /srv/trendradar/reader.py
+UMask=0077
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+RestartSec=15
+MemoryMax=128M
+TasksMax=24
+
+[Install]
+WantedBy=default.target

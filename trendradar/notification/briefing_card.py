@@ -1,5 +1,7 @@
 """Upload the private mobile edition once, then send one WeCom news card per bot."""
 import os
+import re
+import time
 from pathlib import Path
 from secrets import token_hex
 from urllib.parse import urlsplit
@@ -31,7 +33,39 @@ def _storage():
     )
 
 
+def verify(url, data, mime):
+    response = requests.get(url, allow_redirects=False, timeout=15)
+    if (response.status_code != 200 or response.content != data
+            or response.headers.get("Content-Type", "").split(";")[0] != mime
+            or "attachment" in response.headers.get("Content-Disposition", "").lower()):
+        raise ValueError("Unexpected object response")
+
+def _publish_reader(briefing, base, token):
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", base) or not token:
+        raise ValueError("Expected HTTPS reader and upload token")
+    verify(base + "/healthz", b"trendradar-reader OK\n", "text/plain")
+    page = briefing.html.encode()
+    response = requests.post(base + "/api/editions", data=page, timeout=30, allow_redirects=False,
+                             headers={"Content-Type": "text/html; charset=utf-8",
+                                      "Authorization": "Bearer " + token})
+    if response.status_code != 201:
+        raise ValueError("Reader refused upload")
+    obj = response.json()
+    if (not re.fullmatch(r"/read/[A-Za-z0-9_-]{43}", obj["page"])
+            or not re.fullmatch(r"/cover/[A-Za-z0-9_-]{43}", obj["picture"])
+            or abs(obj["expires"] - time.time() - TTL) > 120):
+        raise ValueError("Invalid reader response")
+    link, picture = base + obj["page"], base + obj["picture"]
+    verify(link, page, "text/html")
+    verify(picture, Path(__file__).parents[1].joinpath("report/briefing-cover.png").read_bytes(), "image/png")
+    return briefing.card(link, picture)
+
+
 def _publish(briefing):
+    base = os.environ.get("BRIEFING_READER_URL", "").rstrip("/")
+    token = os.environ.get("BRIEFING_UPLOAD_TOKEN", "")
+    if base or token:
+        return _publish_reader(briefing, base, token)
     client = _storage()
     bucket = os.environ["BRIEFING_S3_BUCKET"]
     prefix = f"briefings/{briefing.date}/{token_hex(16)}"
@@ -44,13 +78,6 @@ def _publish(briefing):
         if not url.startswith("https://") or not urlsplit(url).query:
             raise ValueError("Expected a signed HTTPS URL")
         return url
-
-    def verify(url, data, mime):
-        response = requests.get(url, allow_redirects=False, timeout=15)
-        if (response.status_code != 200 or response.content != data
-                or response.headers.get("Content-Type", "").split(";")[0] != mime
-                or "attachment" in response.headers.get("Content-Disposition", "").lower()):
-            raise ValueError("Unexpected object response")
 
     cover = Path(__file__).parents[1].joinpath("report/briefing-cover.png").read_bytes()
     picture = upload("cover.png", cover, "image/png")

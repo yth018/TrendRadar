@@ -102,6 +102,8 @@ jobs:
           DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
           WEWORK_WEBHOOK_URL: ${{ secrets.WEWORK_WEBHOOK_URL }}
           WEWORK_MSG_TYPE: ${{ secrets.WEWORK_MSG_TYPE }}
+          BRIEFING_READER_URL: ${{ secrets.BRIEFING_READER_URL }}
+          BRIEFING_UPLOAD_TOKEN: ${{ secrets.BRIEFING_UPLOAD_TOKEN }}
           BRIEFING_S3_BUCKET: ${{ secrets.BRIEFING_S3_BUCKET }}
           BRIEFING_S3_REGION: ${{ secrets.BRIEFING_S3_REGION }}
           BRIEFING_S3_ENDPOINT_URL: ${{ secrets.BRIEFING_S3_ENDPOINT_URL }}

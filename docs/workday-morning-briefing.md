@@ -63,7 +63,16 @@ GitHub 手动运行 `Get Hot News` 时，`dry_run` 默认开启，使用 `--prev
 
 在工作日早报模式下，企微通道可通过 `news` 向内部群机器人发送一张图文卡片。卡片含封面、最多五条重点和全文入口。客户端可能截断描述。手机页合并热榜和 RSS 的同名板块，点标题查看原文，支持折叠、横向导航和日夜切换。正文不可用时保留标题和来源。飞书保持原来的全文格式。企微的 `markdown` 和 `text` 模式仍使用原流程。
 
-### 接入
+### 自托管阅读服务（当前方案）
+
+早报直接写入服务器的私有目录，无需 AList、S3 或公网文件目录。服务源码与用户级 systemd 单元在 `deploy/reader/`。在 GitHub Actions 设置 `BRIEFING_READER_URL` 为独立 HTTPS 站点根地址，`BRIEFING_UPLOAD_TOKEN` 为服务器的专用上传令牌，`WEWORK_MSG_TYPE` 为 `news`。确认 HTTPS 可用后再添加 `WEWORK_WEBHOOK_URL`。配置阅读服务时优先使用该服务，配置不完整时不回退至其他存储。没有机器人地址时原飞书流程继续，不会自动上传页面。
+
+- 服务以普通用户运行，根目录 `/srv/trendradar`，依赖安装到 `vendor/`，启动文件为 `reader.py`。私有目录 `private/` 权限为 0700，包含 `upload-token`、`editions.db` 和 `cover.png`。更新封面时同步复制 `trendradar/report/briefing-cover.png` 并重启服务。
+- 反向代理只接入专用域名，转发至 `http://172.17.0.1:18743`，启用有效证书，关闭代理缓存和包含链接的访问日志。不得代理整个服务器目录。通过 `/healthz` 检查服务，根路径正常返回 404。上传需要 Bearer 令牌，限制为 512 KiB，正文与封面使用不同的随机阅读地址。链接持有人可在上传后 7 天内访问，转发意味着分享阅读权限，期满返回 404。到期不自动删除历史数据。
+- 本机运行 `systemctl --user status trendradar-reader` 检查，或用 `curl -fsS http://127.0.0.1:18743/healthz` 读取健康状态。正文和图片只有在客户端逐字节核验通过后才发送到企微。操作日志不要记录 URL、令牌或 Webhook。
+- 独立部署时，用 Python 3.11 或更新版本，按 `deploy/reader/requirements.txt` 安装依赖到上述目录。创建专用随机令牌，使用 `secrets.token_urlsafe(48)` 并以 0600 保存。将单元复制到用户的 `~/.config/systemd/user/`，确认网桥地址和用户驻留，再用 `systemctl --user daemon-reload` 和 `systemctl --user enable --now trendradar-reader` 启动。不要在已有部署上覆盖令牌。
+
+### S3 兼容存储（备选方案）
 
 在 GitHub 仓库 Settings → Secrets and variables → Actions 设置以下 Repository secrets。不要把值写入仓库、截图或聊天。先配置存储和消息类型，最后添加机器人地址。
 
