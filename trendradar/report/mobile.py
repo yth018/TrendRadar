@@ -72,6 +72,12 @@ def make_briefing(cutoff: datetime, stats, rss, standalone=None, regions=None) -
                 for item in feed["items"]:
                     groups.setdefault("独立订阅", []).append({"source_name": feed.get("name", ""), **item})
 
+    # 热榜和 RSS 分开存储，展示时按真实选入顺序交错，避免 RSS 总在末尾。
+    for name, items in groups.items():
+        if name == "今日重点":
+            items.sort(key=lambda item: item.get("briefing_rank", 0))
+        else:
+            items.sort(key=lambda item: (-item.get("relevance_score", 0), item.get("briefing_rank", 0)))
     rows = [item for group in groups.values() for item in group]
     sources = len({t["source_name"] for t in rows if t.get("source_name")})
     day = f'{cutoff.month}月{cutoff.day}日'

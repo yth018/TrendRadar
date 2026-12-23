@@ -139,6 +139,7 @@ def build_window_stats(ctx, now, settings, interests_file=None, sent_keys=()):
 
 # 主题编号来自 ai_interests.txt。今日重点独占名额，不在普通板块重复。
 GAMES = "游戏与电竞"
+# 精简版的板块名额，同时定义两版共用的主题归属。
 SECTIONS = {
     "金融市场与宏观经济": (6, (9,)),
     "银行业与财富管理": (4, (16,)),
@@ -150,10 +151,33 @@ SECTIONS = {
     GAMES: (4, (17,)),
 }
 FEATURED = "今日重点"
-DEFAULT_TOTAL = 5 + sum(quota for quota, _ in SECTIONS.values())
+COMPACT_TOTAL = 5 + sum(quota for quota, _ in SECTIONS.values())
+WEB_TARGETS = {
+    "金融市场与宏观经济": 12, "银行业与财富管理": 10,
+    "国际局势与国内政策": 8, "AI与科技互联网": 12,
+    "芯片、算力与前沿科技": 8, "汽车、机器人与新能源": 6,
+    "消费、商业与社会热点": 5, GAMES: 8,
+}
+DEFAULT_TOTAL = 80
 
 
-def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_limit=11):
+def _normalized_title(title):
+    text = normalize("NFKC", title).casefold()
+    # 避免把 1.5% 和 15%、正负收益等不同数据归成同一条。
+    text = re.sub(r"(?<=\d)\.(?=\d)", "点", text)
+    text = re.sub(r"[-−](?=\d)", "负", text)
+    return re.sub(r"[\W_]+", "", text)
+
+
+def _event_signature(title):
+    # 只合并长标题的近乎逐字转载，保留数字、涨跌方向和否定词不同的后续报道。
+    if len(title) < 16:
+        return None
+    facts = tuple(re.findall(r"\d+|负|增长|下降|上涨|下跌|上调|下调|增|减|涨|跌|不|未|否认|辟谣", title))
+    return facts, frozenset(title[i:i+3] for i in range(len(title) - 2))
+
+
+def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_limit=16):
     """按板块分配名额，跨来源轮选，剩余位置用于补充其他有内容的板块。"""
     if total_limit < 1 or source_limit < 1:
         raise ValueError("早报总条数与单来源上限必须为正数")
@@ -164,7 +188,7 @@ def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_l
             topic = group.get("position", group["word"])
             section = sections.get(topic, group["word"])
             for item in group["titles"]:
-                title = re.sub(r"[\W_]+", "", normalize("NFKC", item["title"]).casefold())
+                title = _normalized_title(item["title"])
                 source = item.get("source_id") or item.get("source_name", "")
                 pool.append((kind, topic, section, source, title, item))
 
@@ -175,14 +199,31 @@ def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_l
     counts, topics, sources = Counter(), Counter(), Counter()
     chosen, seen, keys = [], set(), set()
 
+    signatures = {title: _event_signature(title) for _, _, _, _, title, _ in pool}
+    for groups in (standalone or {}).values():
+        for group in groups:
+            for item in group["items"]:
+                title = _normalized_title(item["title"])
+                signatures[title] = _event_signature(title)
+    duplicates = set()
+    cap = min(source_limit, 11) if total_limit > COMPACT_TOTAL else source_limit
+
     def available(source, title, item):
-        return (title not in seen and item["item_key"] not in keys
-                and sources[publisher(source)] < source_limit)
+        return (title not in seen and title not in duplicates and item["item_key"] not in keys
+                and sources[publisher(source)] < cap)
 
     def record(source, title, item):
         seen.add(title)
         keys.add(item["item_key"])
         sources[publisher(source)] += 1
+        signature = signatures.get(title)
+        if signature:
+            facts, grams = signature
+            for other, candidate in signatures.items():
+                if candidate and facts == candidate[0]:
+                    other_grams = candidate[1]
+                    if len(grams & other_grams) >= .8 * max(len(grams), len(other_grams)):
+                        duplicates.add(other)
 
     def score(row):
         _, _, _, _, _, item = row
@@ -196,7 +237,7 @@ def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_l
         counts[heading] += 1
         topics[topic] += 1
         chosen.append((kind, heading, dict(item, featured=heading == FEATURED,
-                                           topic_id=topic, section=section)))
+                                           topic_id=topic, section=section, briefing_rank=len(chosen) + 1)))
 
     # 重点先覆盖不同领域，再按相关度补足五条。
     featured_sections = set()
@@ -214,13 +255,14 @@ def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_l
 
     # 优先覆盖尚未出现的细分主题；同等条件优先较少出现的来源。
     order = list(dict.fromkeys([*SECTIONS, *(r[2] for r in pool)]))
-    for refill in (False, True):
-        while len(chosen) < total_limit:
+    # 先锁定飞书精简版，再扩充网页。两版共享同一批正文、摘要及去重结果。
+    def fill(targets, ceiling):
+        while len(chosen) < min(ceiling, total_limit):
             before = len(chosen)
             for section in order:
-                if len(chosen) >= total_limit:
+                if len(chosen) >= min(ceiling, total_limit):
                     break
-                if not refill and counts[section] >= SECTIONS.get(section, (1, ()))[0]:
+                if targets and counts[section] >= targets.get(section, 1):
                     continue
                 options = [r for r in pool if r[2] == section and available(*r[3:])]
                 if options:
@@ -228,6 +270,17 @@ def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_l
                     take(best, section)
             if len(chosen) == before:
                 break
+
+    fill({name: quota for name, (quota, _) in SECTIONS.items()}, COMPACT_TOTAL)
+    fill(None, COMPACT_TOTAL)
+    cap = source_limit
+    fill(WEB_TARGETS, total_limit)
+    # 达标后的浮动名额及缺额按相关度、榜位和发布时间分配。
+    while len(chosen) < total_limit:
+        best = max((r for r in pool if available(*r[3:])), key=score, default=None)
+        if best is None:
+            break
+        take(best, best[2])
 
     # 未经兴趣筛选的独立订阅只补空位，不挤占已经入选的主题。
     extra = {}
@@ -237,10 +290,10 @@ def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_l
             accepted = []
             for item in group["items"]:
                 source = item.get("source_id") or group.get("id", "")
-                title = re.sub(r"[\W_]+", "", normalize("NFKC", item["title"]).casefold())
+                title = _normalized_title(item["title"])
                 if slots and available(source, title, item):
                     record(source, title, item)
-                    accepted.append(item)
+                    accepted.append(dict(item, briefing_rank=len(keys)))
                     slots -= 1
             if accepted:
                 extra.setdefault(kind, []).append({**group, "items": accepted})

@@ -198,8 +198,8 @@ report:
   # 仅扩展 daily 的取数范围；推送星期/时段/次数仍由 timeline.yaml 控制。
   window:
     enabled: true
-    total_limit: 43                 # 含今日重点及独立区，候选不足时不凑数
-    source_limit: 11                # 单个来源全报合计上限
+    total_limit: 80                 # 网页目标 74 条，余量按热点分配，候选不足不凑数
+    source_limit: 16                # 单个来源全报合计上限
     numbered_topics: true           # 使用兴趣文件的固定编号，跨日合并相同主题
     cutoff: "08:00"                 # 昨日 00:00 至今日此时（北京时间），延迟执行也不后移
   mode: "daily"                     # 报告模式（开启 schedule 后作为默认值，会被 timeline 时段覆盖）

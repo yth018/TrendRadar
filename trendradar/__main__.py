@@ -1958,7 +1958,7 @@ class NewsAnalyzer:
     def _execute_window_report(self, schedule, failed_ids):
         """扩展原有 daily 数据范围；调度、日库分类、HTML 和通知继续复用原实现。"""
         from trendradar.core.report_window import (
-            DEFAULT_TOTAL, build_window_stats, build_window_standalone, limit_briefing,
+            COMPACT_TOTAL, DEFAULT_TOTAL, build_window_stats, build_window_standalone, limit_briefing,
             read_sent_keys, window_bounds, write_delivery_record,
         )
         from trendradar.ai.item_summary import enrich_item_summaries
@@ -2008,20 +2008,36 @@ class NewsAnalyzer:
         matched_keys = {t["item_key"] for g in stats + rss_items for t in g["titles"]}
         standalone = build_window_standalone(self.ctx, now, cfg["REPORT_WINDOW"],
                                              read_sent_keys(directory) | matched_keys)
+        limit = cfg["REPORT_WINDOW"].get("total_limit", DEFAULT_TOTAL)
+        if not preview and not (cfg.get("WEWORK_WEBHOOK_URL") and
+                                cfg.get("WEWORK_MSG_TYPE", "").lower() == "news"):
+            # 没有网页版接收渠道时，不为未投递的增量内容生成摘要或写入已发记录。
+            limit = min(limit, COMPACT_TOTAL)
+        source_limit = cfg["REPORT_WINDOW"].get("source_limit", 16)
+        if limit <= COMPACT_TOTAL:
+            source_limit = min(source_limit, 11)
         stats, rss_items, standalone = limit_briefing(
             stats, rss_items, standalone,
-            total_limit=cfg["REPORT_WINDOW"].get("total_limit", DEFAULT_TOTAL),
-            source_limit=cfg["REPORT_WINDOW"].get("source_limit", 11),
+            total_limit=limit,
+            source_limit=source_limit,
         )
         standalone_groups = [{"titles": g["items"]} for source in (standalone or {}).values() for g in source]
         if not stats and not rss_items and not standalone:
             print("[早报] 时间窗口内没有符合兴趣的新内容，跳过推送")
             return None
         summary_cfg = cfg.get("AI_ANALYSIS", {})
-        if summary_cfg.get("ENABLED", False) and summary_cfg.get("ITEM_SUMMARIES", False):
+        item_summaries_enabled = bool(
+            summary_cfg.get("ENABLED", False) and summary_cfg.get("ITEM_SUMMARIES", False)
+        )
+        if item_summaries_enabled:
             enrich_item_summaries(
                 stats + (standalone_groups or []), rss_items or [], ai_config=cfg.get("AI", {})
             )
+        summary_note = AIAnalysisResult(
+            skipped=True,
+            error=("本轮采用逐条内容分析，未生成整份趋势分析。" if item_summaries_enabled
+                   else "本轮未生成整份趋势分析。"),
+        )
         self._hotlist_total_count = sum(g["count"] for g in stats)
         self._rss_matched_count = sum(g["count"] for g in rss_items)
         title = f"工作日早报 · {start:%m-%d %H:%M}—{cutoff:%m-%d %H:%M}"
@@ -2047,6 +2063,7 @@ class NewsAnalyzer:
             html_file = self.ctx.generate_html(
                 stats, self._hotlist_total_count, failed_ids=failed_ids,
                 mode="daily", rss_items=rss_items, standalone_data=standalone,
+                ai_analysis=summary_note,
                 report_metadata={"report_type": title},
             )
         directory.mkdir(parents=True, exist_ok=True)
@@ -2071,7 +2088,7 @@ class NewsAnalyzer:
             ok = self._send_notification_if_needed(
                 stats, title, "daily", failed_ids=failed_ids,
                 html_file_path=html_file, rss_items=rss_items, mobile_briefing=mobile,
-                ai_result=AIAnalysisResult(skipped=True), schedule=schedule, standalone_data=standalone,
+                ai_result=summary_note, schedule=schedule, standalone_data=standalone,
             )
         except Exception:
             write_delivery_record(record, "uncertain", keys)

@@ -24,6 +24,10 @@ summary::-webkit-details-marker{display:none}summary span{margin-left:auto;white
 summary:after{content:"+";font:400 20px/1 Arial;margin-left:12px;color:var(--accent)}details[open]>summary:after{content:"−"}
 details[open]>summary{color:var(--accent);border-top:2px solid var(--accent);padding:15px 0 6px}
 article{padding:18px 0;overflow-wrap:anywhere}article+article{border-top:1px solid var(--rule)}
+article:nth-of-type(-n+3) b{background:var(--accent);color:var(--paper)}
+article:nth-of-type(-n+3) h3{font-size:19px}
+article:nth-of-type(3)+article{border-top:1px dashed var(--accent)}
+#back{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));right:16px;background:var(--accent);color:var(--paper);width:42px;height:42px;text-align:center;line-height:42px;border-radius:50%;font-size:21px;box-shadow:0 3px 12px #0002}
 small{display:block;color:var(--dim);font-size:12px}b{font:700 12px/1.4 Arial;color:var(--accent);background:var(--pill);padding:4px 7px;margin-right:9px;border-radius:5px}
 h3{font-size:17px;line-height:1.52;margin:9px 0 0}#s0 h3{font:700 20px/1.48 "Songti SC",serif}i{font:normal 15px Arial;color:var(--accent);margin-left:6px}
 p{font-size:15px;line-height:1.8;margin:8px 0 0;color:var(--dim)}footer{border-top:1px solid var(--rule);font-size:12px;color:var(--dim);padding-top:22px;padding-bottom:48px}footer a{display:block;color:var(--accent);padding-top:12px}
@@ -34,7 +38,10 @@ p{font-size:15px;line-height:1.8;margin:8px 0 0;color:var(--dim)}footer{border-t
 <nav aria-label="板块导航">@@menu@@</nav>
 <main><div class="toolbar"><span>@@count@@ 条精选 · @@sections@@ 个板块 · @@sources@@ 个来源</span><button id="expand">全部展开</button></div>@@content@@</main>
 <footer>内容截至北京时间 @@time@@。点击标题查看原文。摘要由 AI 根据正文或来源摘要生成，请以原文为准。<a href="#top">回到顶部 ↑</a></footer>
+<a id="back" href="#top" aria-label="返回顶部" hidden>↑</a>
 <script>
+const back=document.querySelector('#back');
+addEventListener('scroll',()=>{back.hidden=scrollY<innerHeight},{passive:true});
 const root=document.documentElement,mode=document.querySelector('#mode'),all=document.querySelector('#expand');
 function theme(dark){root.className=dark?'dark':'light';mode.textContent=dark?'日间':'夜间'}
 theme(matchMedia('(prefers-color-scheme:dark)').matches);

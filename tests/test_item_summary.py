@@ -102,6 +102,22 @@ class ItemSummaryTests(unittest.TestCase):
         self.assertTrue(all(item["summary_basis"] == "article" for item in items))
         self.assertIn("内容分析：", items[1]["ai_summary"])
 
+    def test_truncated_batch_retries_each_item_separately(self):
+        self.client.chat.side_effect = [
+            response(entry("news_000001")),
+            response(entry("news_000002")),
+            response(entry("news_000003")),
+        ]
+        items = [{"title": f"新闻{i}"} for i in range(3)]
+        enrich_item_summaries([{"titles": items}], None, ai_config={}, batch_size=3)
+        self.assertEqual(self.client.chat.call_count, 3)
+        retry_requests = [
+            json.loads(call.args[0][1]["content"].split("：\n", 1)[1])["items"]
+            for call in self.client.chat.call_args_list[1:]
+        ]
+        self.assertEqual([len(request) for request in retry_requests], [1, 1])
+        self.assertTrue(all(item["summary_basis"] == "article" for item in items))
+
     def test_invalid_entries_do_not_discard_valid_summaries(self):
         self.client.chat.return_value = response(
             entry("news_000001"),

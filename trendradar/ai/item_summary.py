@@ -91,27 +91,34 @@ def _response_summaries(response: str, sources: Dict[str, str]) -> Dict[str, Opt
 
 
 def _request_batch_summaries(client: AIClient, batch: List[Dict], label: str) -> Dict[str, Optional[Tuple[str, str]]]:
-    """请求一批摘要；只重试缺失/无效条目，最终仍缺失的条目降级为不可读。"""
+    """请求一批摘要；失败后逐条重试，最终仍缺失的条目降级为不可读。"""
     pending = {item["id"]: item for item in batch}
     results: Dict[str, Optional[Tuple[str, str]]] = {}
     for attempt in range(2):
-        request = list(pending.values())
-        messages = [
-            {"role": "system", "content": _SYSTEM_PROMPT},
-            {"role": "user", "content": "请阅读并分析以下新闻内容：\n" + json.dumps({"items": request}, ensure_ascii=False)},
-        ]
-        try:
-            response = client.chat(messages)
-            parsed = _response_summaries(response, {item["id"]: item["content"] for item in request})
-        except Exception:
-            print(f"[内容分析] {label} 请求或响应无效，将重试 {len(pending)} 条")
-            continue
+        requests = ([list(pending.values())] if attempt == 0
+                    else [[item] for item in pending.values()])
+        for request in requests:
+            if not request:
+                continue
+            messages = [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": "请阅读并分析以下新闻内容：\n" + json.dumps({"items": request}, ensure_ascii=False)},
+            ]
+            try:
+                response = client.chat(messages)
+                parsed = _response_summaries(response, {item["id"]: item["content"] for item in request})
+            except Exception:
+                print(f"[内容分析] {label} 请求或响应无效，保留 {len(request)} 条待重试")
+                continue
 
-        results.update(parsed)
-        pending = {item_id: item for item_id, item in pending.items() if item_id not in parsed}
+            results.update(parsed)
+            for item in request:
+                if item["id"] in parsed:
+                    pending.pop(item["id"], None)
         if not pending:
             break
-        print(f"[内容分析] {label} 响应缺少 {len(pending)} 条，重试缺失条目")
+        if attempt == 0:
+            print(f"[内容分析] {label} 响应缺少 {len(pending)} 条，逐条重试")
 
     if pending:
         print(f"[内容分析] {label} 仍有 {len(pending)} 条摘要不可用，按不可读处理")

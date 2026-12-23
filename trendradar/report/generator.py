@@ -119,6 +119,8 @@ def prepare_report_data(
                 "ai_summary": title_data.get("ai_summary", ""),
                 "summary_basis": title_data.get("summary_basis", ""),
             }
+            if "briefing_rank" in title_data:
+                processed_title["briefing_rank"] = title_data["briefing_rank"]
             processed_titles.append(processed_title)
 
         processed_stats.append(

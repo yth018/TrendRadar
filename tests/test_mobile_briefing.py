@@ -78,3 +78,11 @@ def test_delivery(monkeypatch, capsys, public, broken, timeout):
             assert "index.html?" in article["url"] and "cover.png?" in article["picurl"]
         log = capsys.readouterr().out
         assert "must-not-log" not in log and "X-Amz" not in log and BOT not in log
+
+
+def test_mobile_highlights_rank_across_hotlist_and_rss():
+    hot = [{"word":"金融", "titles":[{"title":"普通热榜", "relevance_score":.72, "briefing_rank":6}]}]
+    rss = [{"word":"金融", "titles":[{"title":"优先阅读", "relevance_score":.98, "briefing_rank":44}]}]
+    doc = make_briefing(datetime(2026, 12, 23), hot, rss)
+    assert doc.html.index("优先阅读") < doc.html.index("普通热榜")
+    assert hot[0]["titles"][0]["title"] == "普通热榜"

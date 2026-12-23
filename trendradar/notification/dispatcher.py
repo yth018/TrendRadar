@@ -40,6 +40,26 @@ if TYPE_CHECKING:
     from trendradar.ai import AIAnalysisResult, AITranslator
 
 
+def _compact_feishu(report, rss, standalone):
+    """从同一份已分析的早报取精简版，保持其他渠道的数据不变。"""
+    from trendradar.core.report_window import COMPACT_TOTAL
+
+    def compact(groups, field="titles"):
+        result = []
+        for group in groups or []:
+            rows = [t for t in group[field] if t.get("briefing_rank", 0) <= COMPACT_TOTAL]
+            if rows:
+                result.append({**group, field: rows, "count": len(rows)})
+        return result
+
+    hot = compact(report.get("stats"))
+    feeds = compact(rss)
+    extra = {key: compact(groups, "items") for key, groups in (standalone or {}).items()}
+    return ({**report, "stats": hot, "hotlist_total": sum(g["count"] for g in hot),
+             "rss_matched_count": sum(g["count"] for g in feeds)}, feeds,
+            {k: v for k, v in extra.items() if v} or None)
+
+
 class NotificationDispatcher:
     """
     统一的多账号通知调度器
@@ -419,9 +439,12 @@ class NotificationDispatcher:
 
         # 飞书
         if self.config.get("FEISHU_WEBHOOK_URL"):
+            rd, ri, sd = report_data, rss_items, standalone_data
+            if mobile_briefing is not None:
+                rd, ri, sd = _compact_feishu(rd, ri, sd)
             results["feishu"] = self._send_feishu(
-                report_data, report_type, update_info, proxy_url, mode, rss_items, rss_new_items,
-                ai_analysis, display_regions, standalone_data,
+                rd, report_type, update_info, proxy_url, mode, ri, rss_new_items,
+                ai_analysis, display_regions, sd,
                 search_items=search_items, search_new_items=search_new_items,
                 show_search_snippet=show_search_snippet,
             )

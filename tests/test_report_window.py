@@ -270,7 +270,7 @@ def test_delivery_after_real_translation_handles_empty_rss(tmp_path, content_kin
     if rss:
         assert delivered == [{"word": "今日重点", "position": 0, "briefing_order": 0, "count": 1,
                               "titles": [{**group["titles"][0], "featured": True,
-                                          "topic_id": "科技", "section": "科技"}]}]
+                                          "topic_id": "科技", "section": "科技", "briefing_rank": 1}]}]
     else:
         assert delivered == []
     record = json.loads((tmp_path / "briefings/2026-10-20.json").read_text())
@@ -289,6 +289,19 @@ def test_failed_summary_never_sends_or_claims_delivery(tmp_path):
             analyzer._execute_window_report(schedule, [])
     analyzer._send_notification_if_needed.assert_not_called()
     assert not (tmp_path / "briefings/2026-10-20.json").exists()
+
+
+def test_morning_report_explains_skipped_whole_report_analysis(tmp_path):
+    analyzer = _window_analyzer(tmp_path)
+    schedule = SimpleNamespace(push=True, once_push=True, period_key="morning")
+    stats = [{"word": "科技", "count": 1, "titles": [{"title": "新闻", "item_key": "a"}]}]
+    with patch("trendradar.core.report_window.build_window_stats", return_value=(stats, [])), \
+         patch("trendradar.core.report_window.build_window_standalone", return_value=None), \
+         patch("trendradar.ai.item_summary.enrich_item_summaries"):
+        analyzer._execute_window_report(schedule, [])
+    note = analyzer._send_notification_if_needed.call_args.kwargs["ai_result"]
+    assert note.skipped
+    assert "逐条内容分析" in note.error
 
 
 def test_failed_classification_never_sends_or_claims_delivery(tmp_path):
@@ -367,3 +380,24 @@ def test_manual_daily_shares_record_with_cron(tmp_path, monkeypatch):
     analyzer._send_notification_if_needed.assert_called_once()
     assert read_sent_keys(tmp_path / "briefings") == {"a"}
     assert not (tmp_path / "briefings/test-deliveries").exists()
+
+
+@pytest.mark.parametrize("channel,expected", [("news", 80), ("markdown", 43), ("", 43)])
+def test_only_record_items_in_delivered_edition(tmp_path, channel, expected):
+    analyzer = _window_analyzer(tmp_path)
+    analyzer.ctx.config.update(WEWORK_WEBHOOK_URL="mock" if channel else "",
+                               WEWORK_MSG_TYPE=channel, FEISHU_WEBHOOK_URL="mock")
+    stats = [{"word": "科技", "position": 2, "count": 100, "titles": [
+        {"title": f"新闻{i}", "source_id": f"feed{i%10}", "item_key": str(i)}
+        for i in range(100)]}]
+    schedule = SimpleNamespace(push=True, once_push=True, period_key="morning")
+    with patch("trendradar.core.report_window.build_window_stats", return_value=(stats, [])), \
+         patch("trendradar.core.report_window.build_window_standalone", return_value=None), \
+         patch("trendradar.ai.item_summary.enrich_item_summaries") as summarize:
+        analyzer._execute_window_report(schedule, [])
+    summarize.assert_called_once()
+    rows = [t for g in summarize.call_args.args[0] for t in g["titles"]]
+    assert len(rows) == expected
+    assert read_sent_keys(tmp_path / "briefings") == {t["item_key"] for t in rows}
+    doc = analyzer._send_notification_if_needed.call_args.kwargs["mobile_briefing"]
+    assert doc.html.count("<article>") == expected
