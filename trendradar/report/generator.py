@@ -124,6 +124,7 @@ def prepare_report_data(
         processed_stats.append(
             {
                 "word": stat["word"],
+                **({"briefing_order": stat["briefing_order"]} if "briefing_order" in stat else {}),
                 "count": stat["count"],
                 "percentage": stat.get("percentage", 0),
                 "titles": processed_titles,

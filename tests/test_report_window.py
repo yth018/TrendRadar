@@ -86,7 +86,7 @@ def test_sent_and_uncertain_records_exclude_overlapping_news(tmp_path):
 
 @pytest.mark.parametrize("day,hour,minute,push", [(20, 7, 59, False), (20, 8, 0, True),
     (20, 9, 59, True), (20, 10, 0, True), (20, 13, 59, True), (20, 15, 59, True),
-    (20, 16, 0, False),
+    (20, 16, 0, True), (20, 19, 24, True), (20, 21, 59, True), (20, 22, 0, False),
     (24, 8, 0, False), (25, 8, 0, False), (26, 8, 0, True)])
 def test_existing_scheduler_configuration(day, hour, minute, push):
     timeline = yaml.safe_load(open("config/timeline.yaml"))
@@ -266,7 +266,13 @@ def test_delivery_after_real_translation_handles_empty_rss(tmp_path, content_kin
         analyzer._execute_window_report(schedule, [])
         analyzer._execute_window_report(schedule, [])
     analyzer._send_notification_if_needed.assert_called_once()
-    assert analyzer._send_notification_if_needed.call_args.kwargs["rss_items"] == rss
+    delivered = analyzer._send_notification_if_needed.call_args.kwargs["rss_items"]
+    if rss:
+        assert delivered == [{"word": "今日重点", "position": 0, "briefing_order": 0, "count": 1,
+                              "titles": [{**group["titles"][0], "featured": True,
+                                          "topic_id": "科技", "section": "科技"}]}]
+    else:
+        assert delivered == []
     record = json.loads((tmp_path / "briefings/2026-10-20.json").read_text())
     assert record["status"] == "sent"
     assert read_sent_keys(tmp_path / "briefings") == {"a"}
@@ -316,3 +322,29 @@ def test_html_and_actual_feishu_splitter_show_every_summary():
         assert summary in content
         assert summary in html
     assert report["report_type"] in html
+
+
+def test_bank_tag_migrates_old_daily_cache_and_reuses_new_classification(tmp_path):
+    storage = LocalStorageBackend(str(tmp_path))
+    day = "2026-10-20"
+    save_news(storage, day, [hot("银行理财")])
+    storage.save_ai_filter_tags([{"tag": "旧标签", "priority": 1, "description": "旧分类"}],
+                                1, "old-hash", date=day)
+    cfg = {"REPORT_WINDOW": {"enabled": True, "numbered_topics": True},
+           "AI_FILTER": {"MIN_SCORE": .7, "BATCH_INTERVAL": 0}}
+    pipeline = AIFilterPipeline(cfg, storage, lambda: NOW)
+
+    def classify(titles, tags, interests):
+        bank = next(t for t in tags if t["tag"] == "银行业与财富管理")
+        assert bank["priority"] == 16
+        return [{"news_item_id": titles[0]["id"], "tag_id": bank["id"], "relevance_score": .95}]
+
+    with patch.object(AIFilter, "classify_batch", side_effect=classify) as classify_mock, \
+         patch.object(AIFilter, "extract_tags", side_effect=AssertionError("unexpected extraction")), \
+         patch.object(AIFilter, "update_tags", side_effect=AssertionError("unexpected update")):
+        for _ in range(2):
+            result = pipeline.run(date=day)
+            assert result.success
+            assert [(t["tag"], t["position"]) for t in result.tags if t["count"]] == [("银行业与财富管理", 16)]
+        assert classify_mock.call_count == 1
+    storage.cleanup()

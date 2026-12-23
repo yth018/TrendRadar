@@ -110,6 +110,7 @@ def build_window_stats(ctx, now, settings, interests_file=None, sent_keys=()):
                 if item.get("relevance_score", 0) < config.get("AI_FILTER", {}).get("MIN_SCORE", 0):
                     continue
                 seen.add(source["key"])
+                source["relevance_score"] = item.get("relevance_score", 0)
                 selected.append(item)
             tag["items"] = selected
             tag["count"] = len(selected)
@@ -120,6 +121,8 @@ def build_window_stats(ctx, now, settings, interests_file=None, sent_keys=()):
                 target = groups.setdefault(key, {**group, "titles": [], "count": 0})
                 for title in group["titles"]:
                     source = candidates[(kind, title["source_id"], title.get("url") or title["title"])]
+                    title["relevance_score"] = source["relevance_score"]
+                    title["window_timestamp"] = source["timestamp"].isoformat()
                     title["summary"] = source["summary"]
                     title["item_key"] = source["key"]
                     title["time_display"] = source["time_basis"] + " " + source["timestamp"].strftime("%m-%d %H:%M")
@@ -134,74 +137,117 @@ def build_window_stats(ctx, now, settings, interests_file=None, sent_keys=()):
     return hotlist, rss
 
 
-def limit_briefing(hotlist, rss, standalone, total_limit=10, per_tag_limit=2, standalone_limit=2):
-    """按标签优先级轮选，热榜、RSS 和独立区共享早报配额。"""
-    seen_titles = set()
+# 主题编号来自 ai_interests.txt。今日重点独占名额，不在普通板块重复。
+SECTIONS = {
+    "金融市场与宏观经济": (6, (9,)),
+    "银行业与财富管理": (4, (16,)),
+    "国际局势与国内政策": (5, (8, 15)),
+    "AI与科技互联网": (7, (1, 2, 7)),
+    "芯片、算力与前沿科技": (4, (3, 4, 11, 12)),
+    "汽车、机器人与新能源": (4, (5, 6, 10)),
+    "消费、商业与社会热点": (4, (13, 14)),
+}
+FEATURED = "今日重点"
 
-    def accept(item):
-        title = re.sub(r"[\W_]+", "", normalize("NFKC", item["title"]).casefold())
-        if title and title in seen_titles:
-            return False
-        if title:
-            seen_titles.add(title)
-        return True
 
-    groups = sorted(
-        [(kind, group) for kind, source in enumerate((hotlist, rss)) for group in source],
-        key=lambda entry: entry[1].get("position", 9999),
-    )
-    selected = [[] for _ in groups]
-    selection_order = []
-    candidates = [iter(group["titles"]) for _, group in groups]
-    tag_counts = Counter()
-    remaining = total_limit
-    while remaining:
-        previous_remaining = remaining
-        for index, (_, group) in enumerate(groups):
-            tag = group["word"]
-            if tag_counts[tag] >= per_tag_limit:
-                continue
-            for item in candidates[index]:
-                if accept(item):
-                    selected[index].append(item)
-                    selection_order.append(index)
-                    tag_counts[tag] += 1
-                    remaining -= 1
-                    break
-            if not remaining:
-                break
-        if remaining == previous_remaining:
+def limit_briefing(hotlist, rss, standalone, total_limit=39, source_limit=11):
+    """按板块分配名额，跨来源轮选，剩余位置用于补充其他有内容的板块。"""
+    if total_limit < 1 or source_limit < 1:
+        raise ValueError("早报总条数与单来源上限必须为正数")
+    sections = {topic: name for name, (_, topics) in SECTIONS.items() for topic in topics}
+    pool = []
+    for kind, groups in enumerate((hotlist, rss)):
+        for group in groups:
+            topic = group.get("position", group["word"])
+            section = sections.get(topic, group["word"])
+            for item in group["titles"]:
+                title = re.sub(r"[\W_]+", "", normalize("NFKC", item["title"]).casefold())
+                source = item.get("source_id") or item.get("source_name", "")
+                pool.append((kind, topic, section, source, title, item))
+
+    # 同一媒体的不同频道共用来源上限。
+    def publisher(source):
+        return source.split("-", 1)[0] if source.startswith(("cns-", "bbc-")) else source
+
+    counts, topics, sources = Counter(), Counter(), Counter()
+    chosen, seen, keys = [], set(), set()
+
+    def available(source, title, item):
+        return (title not in seen and item["item_key"] not in keys
+                and sources[publisher(source)] < source_limit)
+
+    def record(source, title, item):
+        seen.add(title)
+        keys.add(item["item_key"])
+        sources[publisher(source)] += 1
+
+    def score(row):
+        _, _, _, _, _, item = row
+        # 同分时优先榜位靠前、时间较新的条目。RSS 无榜位时按中性值处理。
+        rank = min(item.get("ranks") or [10])
+        return (item.get("relevance_score", 0), -rank, item.get("window_timestamp", ""))
+
+    def take(row, heading):
+        kind, topic, section, source, title, item = row
+        record(source, title, item)
+        counts[heading] += 1
+        topics[topic] += 1
+        chosen.append((kind, heading, dict(item, featured=heading == FEATURED,
+                                           topic_id=topic, section=section)))
+
+    # 重点先覆盖不同领域，再按相关度补足五条。
+    featured_sections = set()
+    while len(chosen) < min(5, total_limit):
+        options = [r for r in pool if available(*r[3:])]
+        if not options:
             break
+        best = max(options, key=lambda r: (r[2] not in featured_sections,
+                                            sources[publisher(r[3])] == 0, score(r)))
+        take(best, FEATURED)
+        featured_sections.add(best[2])
 
-    selected_groups = ([], [])
-    for (kind, group), titles in zip(groups, selected):
-        if titles:
-            selected_groups[kind].append({**group, "titles": titles, "count": len(titles)})
-
-    # Give independents up to two slots, within the same global cap.
-    # If the main list filled the cap, replace its lowest-priority selections.
-    selected_standalone = {}
-    slots = min(standalone_limit, total_limit)
-    for kind, sources in (standalone or {}).items():
-        for source in sources:
-            items = []
-            for item in source["items"]:
-                if not slots:
+    # 优先覆盖尚未出现的细分主题；同等条件优先较少出现的来源。
+    order = list(dict.fromkeys([*SECTIONS, *(r[2] for r in pool)]))
+    for refill in (False, True):
+        while len(chosen) < total_limit:
+            before = len(chosen)
+            for section in order:
+                if len(chosen) >= total_limit:
                     break
-                if accept(item):
-                    items.append(item)
-                    slots -= 1
-            if items:
-                selected_standalone.setdefault(kind, []).append({**source, "items": items})
+                if not refill and counts[section] >= SECTIONS.get(section, (1, ()))[0]:
+                    continue
+                options = [r for r in pool if r[2] == section and available(*r[3:])]
+                if options:
+                    best = max(options, key=lambda r: (-topics[r[1]], -sources[publisher(r[3])], score(r)))
+                    take(best, section)
+            if len(chosen) == before:
+                break
 
-    overflow = max(0, min(standalone_limit, total_limit) - slots - remaining)
-    for index in reversed(selection_order[len(selection_order) - overflow:]):
-        selected[index].pop()
-    for groups_for_kind in selected_groups:
-        for group in groups_for_kind:
-            group["count"] = len(group["titles"])
-        groups_for_kind[:] = [group for group in groups_for_kind if group["titles"]]
-    return selected_groups[0], selected_groups[1], selected_standalone or None
+    # 未经兴趣筛选的独立订阅只补空位，不挤占已经入选的主题。
+    extra = {}
+    slots = min(2, total_limit - len(chosen))
+    for kind, groups in (standalone or {}).items():
+        for group in groups:
+            accepted = []
+            for item in group["items"]:
+                source = item.get("source_id") or group.get("id", "")
+                title = re.sub(r"[\W_]+", "", normalize("NFKC", item["title"]).casefold())
+                if slots and available(source, title, item):
+                    record(source, title, item)
+                    accepted.append(item)
+                    slots -= 1
+            if accepted:
+                extra.setdefault(kind, []).append({**group, "items": accepted})
+
+    result = ([], [])
+    for position, heading in enumerate([FEATURED, *order]):
+        for kind in (0, 1):
+            titles = [t for k, h, t in chosen if k == kind and h == heading]
+            if titles:
+                result[kind].append({"word": heading, "position": position, "briefing_order": position,
+                                     "titles": titles, "count": len(titles)})
+    print(f"[早报] 候选 {len(pool)} 条，选入 {len(keys)} 条，主题 {len(topics)} 个，来源 {len(sources)} 个")
+    return result[0], result[1], extra or None
 
 
 def build_window_standalone(ctx, now, settings, excluded_keys):

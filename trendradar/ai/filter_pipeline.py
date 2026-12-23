@@ -6,6 +6,7 @@ AI 筛选流水线
 标签管理 → 待分类新闻收集 → 批量 AI 分类 → 结果保存 → 报告数据转换
 """
 
+import re
 from typing import Any, Callable, Dict, List, Optional
 
 from trendradar.ai.filter import AIFilter, AIFilterResult
@@ -188,6 +189,18 @@ class AIFilterPipeline:
     ) -> None:
         new_version = self.storage.get_latest_ai_filter_tag_version(date=self._date) + 1
         threshold = filter_config.get("RECLASSIFY_THRESHOLD", 0.6)
+
+        # 早报使用稳定的主题编号，避免模型每天重新命名、合并或重排标签。
+        window = self.config.get("REPORT_WINDOW", {})
+        if (window.get("enabled") and window.get("numbered_topics")
+                and effective_interests_file == "ai_interests.txt"):
+            tags = numbered_topics(interests_content)
+            if stored_hash is not None:
+                self.storage.deprecate_all_ai_filter_tags(interests_file=effective_interests_file, date=self._date)
+                self.storage.clear_analyzed_news(interests_file=effective_interests_file, date=self._date)
+            self.storage.save_ai_filter_tags(tags, new_version, current_hash,
+                                             interests_file=effective_interests_file, date=self._date)
+            return
 
         if stored_hash is None:
             print(f"[AI筛选] 首次运行 ({effective_interests_file})，提取标签...")
@@ -657,3 +670,12 @@ def _with_ordered_priorities(tags: List[Dict], start_priority: int = 1) -> List[
         normalized.append(item)
         priority += 1
     return normalized
+
+
+def numbered_topics(content):
+    """将默认早报兴趣文件中的编号直接保存为跨日稳定的优先级。"""
+    rows = re.findall(r"^(\d+)\. +([^：\n]+)：(.+)$", content, re.MULTILINE)
+    if [int(n) for n, _, _ in rows] != list(range(1, 17)):
+        raise ValueError("早报兴趣文件需包含 1 至 16 的连续主题编号和中文冒号")
+    return [{"priority": int(n), "tag": name.strip(), "description": desc.strip()}
+            for n, name, desc in rows]

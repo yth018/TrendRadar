@@ -327,6 +327,24 @@ def split_content_into_batches(
 
         base_header += f"{b_s}AI 分析：{b_e} {ai_display}{mode_suffix}\n"
 
+    # 在各来源统计完成后合并早报，避免同一个板块在热榜与 RSS 中分开出现。
+    groups = report_data["stats"] + (rss_items or [])
+    briefing = bool(groups) and all("briefing_order" in g for g in groups)
+    if briefing and "hotlist" in region_order and "rss" in region_order:
+        merged = {}
+        for group in sorted(groups, key=lambda g: g["briefing_order"]):
+            target = merged.setdefault(group["word"], {"word": group["word"], "count": 0, "titles": []})
+            target["titles"].extend(group["titles"])
+            target["count"] = len(target["titles"])
+        report_data = {**report_data, "stats": list(merged.values())}
+        total_hotlist_count = sum(g["count"] for g in merged.values())
+        rss_items = None
+    if briefing:
+        extra_count = sum(len(group["items"]) for source in (standalone_data or {}).values() for group in source)
+        base_header = f"{b_s}本期精选{b_e} {total_titles + extra_count} 条\n"
+        if failed_count or rss_source_failed:
+            base_header += f"采集失败：热榜 {failed_count} 个，RSS {rss_source_failed} 个\n"
+
     # === 空行分隔 ===
     base_header += "\n"
 
@@ -335,7 +353,7 @@ def split_content_into_batches(
     base_header += f"{b_s}时间：{b_e} {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
 
     top_words = report_data.get("stats", [])[:3]
-    if top_words:
+    if top_words and not briefing:
         topics = " | ".join(f"{s['word']}({s['count']})" for s in top_words)
         base_header += f"{b_s}最热话题：{b_e} {topics}\n"
 
@@ -372,6 +390,8 @@ def split_content_into_batches(
 
     # 根据 display_mode 选择统计标题
     stats_title = "热点词汇统计" if display_mode == "keyword" else "热点新闻统计"
+    if briefing:
+        stats_title = "早报精选"
     stats_header = ""
     if report_data["stats"]:
         if format_type in ("wework", "bark"):

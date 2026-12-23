@@ -1,0 +1,70 @@
+"""工作日早报选稿、主题稳定性与分批投递的离线检查。"""
+import json
+from collections import Counter
+from pathlib import Path
+from unittest.mock import patch
+
+from trendradar.ai.filter_pipeline import numbered_topics
+from trendradar.ai.item_summary import enrich_item_summaries
+from trendradar.core.report_window import limit_briefing, SECTIONS
+from trendradar.notification.splitter import split_content_into_batches
+from trendradar.report.generator import prepare_report_data
+
+
+def group(topic, source, n=8):
+    rows = []
+    for i in range(n):
+        key = f"{topic}-{source}-{i}"
+        rows.append(dict(title=f"标题【{key}】", source_id=source, source_name=source, item_key=key,
+                         rank_threshold=5, count=1, ranks=[i+1], mobile_url="", time_display="07:30",
+                         url=f"https://example.com/{key}", relevance_score=.9,
+                         ai_summary=f"摘要【{key}】" + "示例" * 50))
+    return {"word": f"标签{topic}", "position": topic, "count": n, "titles": rows}
+
+
+def test_numbered_topics_and_section_mapping():
+    tags = numbered_topics(Path("config/ai_interests.txt").read_text())
+    assert tags[-1]["tag"] == "银行业与财富管理"
+    assert sorted(n for _, ids in SECTIONS.values() for n in ids) == [t["priority"] for t in tags]
+
+
+def test_balanced_sections_and_split_delivery():
+    h = [group(n, f"hot{n}") for n in range(1,17)]
+    r = [group(n, f"feed{n}") for n in range(1,17)]
+    a,b,c = limit_briefing(h,r,None)
+    rows = [t for g in a+b for t in g["titles"]]
+    assert len(rows) == len({t["item_key"] for t in rows}) == 39 and not c
+    assert len({t["topic_id"] for t in rows}) == 16
+    assert sum(t["featured"] for t in rows) == 5
+    assert Counter(t["section"] for t in rows if not t["featured"]) == {k:v[0] for k,v in SECTIONS.items()}
+    for size in (4000, 29500):
+        batches = split_content_into_batches(prepare_report_data(a), "feishu", rss_items=b, max_bytes=size)
+        assert all(len(x.encode()) <= size for x in batches)
+        content = "".join(batches)
+        assert content.count("今日重点") == 1
+        assert all(content.count(t["title"]) == 1 and content.count(t["ai_summary"]) == 1 for t in rows)
+
+
+def test_shared_source_cap_and_normalized_duplicate():
+    one, two = group(1,"cns-china"), group(2,"cns-finance")
+    other = group(9,"other",2)
+    other["titles"][0]["title"] = "ＡＢＣ！"
+    other["titles"][1]["title"] = "a b c"
+    a,b,_ = limit_briefing([one],[two,other],None,source_limit=3)
+    rows = [t for g in a+b for t in g["titles"]]
+    assert len(rows) == 4
+    assert sum(t["source_id"] == "other" for t in rows) == 1
+
+
+def test_featured_in_summary_request():
+    rows = group(9,"finance",2)["titles"]
+    rows[0]["featured"] = True
+    with patch("trendradar.ai.item_summary.fetch_article_contents",
+               return_value=[{"content":"正文"*100,"status":"ok"}]*2), \
+         patch("trendradar.ai.item_summary.AIClient") as cls:
+        cls.return_value.chat.return_value = json.dumps({"items":[
+            {"id":f"news_{n:06d}","usable":False} for n in (1,2)]})
+        enrich_item_summaries([{"titles":rows}], [], ai_config={})
+        messages = cls.return_value.chat.call_args.args[0]
+        assert "100 到 150" in messages[0]["content"]
+        assert [i["featured"] for i in json.loads(messages[1]["content"].split("\n",1)[1])["items"]] == [True,False]

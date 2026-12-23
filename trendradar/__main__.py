@@ -2004,7 +2004,11 @@ class NewsAnalyzer:
         matched_keys = {t["item_key"] for g in stats + rss_items for t in g["titles"]}
         standalone = build_window_standalone(self.ctx, now, cfg["REPORT_WINDOW"],
                                              read_sent_keys(directory) | matched_keys)
-        stats, rss_items, standalone = limit_briefing(stats, rss_items, standalone)
+        stats, rss_items, standalone = limit_briefing(
+            stats, rss_items, standalone,
+            total_limit=cfg["REPORT_WINDOW"].get("total_limit", 39),
+            source_limit=cfg["REPORT_WINDOW"].get("source_limit", 11),
+        )
         standalone_groups = [{"titles": g["items"]} for source in (standalone or {}).values() for g in source]
         if not stats and not rss_items and not standalone:
             print("[早报] 时间窗口内没有符合兴趣的新内容，跳过推送")

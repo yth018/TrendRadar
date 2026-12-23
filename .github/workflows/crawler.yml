@@ -8,6 +8,10 @@ on:
     - cron: "5 0 * * 1-5"
     # UTC 02:10 = 北京时间 10:10；主任务延迟或漏跑时补发当天早报。
     - cron: "10 2 * * 1-5"
+    # 北京时间 08:19、08:47、09:19、09:47 增加早间运行机会。
+    - cron: "19,47 0,1 * * 1-5"
+    # 12:17、17:17 兜底，同日发送记录仍优先。
+    - cron: "17 4,9 * * 1-5"
 
   workflow_dispatch:
     inputs:
@@ -28,7 +32,7 @@ permissions:
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
