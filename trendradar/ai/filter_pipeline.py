@@ -675,7 +675,7 @@ def _with_ordered_priorities(tags: List[Dict], start_priority: int = 1) -> List[
 def numbered_topics(content):
     """将默认早报兴趣文件中的编号直接保存为跨日稳定的优先级。"""
     rows = re.findall(r"^(\d+)\. +([^：\n]+)：(.+)$", content, re.MULTILINE)
-    if [int(n) for n, _, _ in rows] != list(range(1, 17)):
-        raise ValueError("早报兴趣文件需包含 1 至 16 的连续主题编号和中文冒号")
+    if [int(n) for n, _, _ in rows] != list(range(1, 18)):
+        raise ValueError("早报兴趣文件需包含 1 至 17 的连续主题编号和中文冒号")
     return [{"priority": int(n), "tag": name.strip(), "description": desc.strip()}
             for n, name, desc in rows]

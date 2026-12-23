@@ -1956,7 +1956,8 @@ class NewsAnalyzer:
     def _execute_window_report(self, schedule, failed_ids):
         """扩展原有 daily 数据范围；调度、日库分类、HTML 和通知继续复用原实现。"""
         from trendradar.core.report_window import (
-            build_window_stats, build_window_standalone, limit_briefing, read_sent_keys, window_bounds, write_delivery_record,
+            DEFAULT_TOTAL, build_window_stats, build_window_standalone, limit_briefing,
+            read_sent_keys, window_bounds, write_delivery_record,
         )
         from trendradar.ai.item_summary import enrich_item_summaries
 
@@ -2006,7 +2007,7 @@ class NewsAnalyzer:
                                              read_sent_keys(directory) | matched_keys)
         stats, rss_items, standalone = limit_briefing(
             stats, rss_items, standalone,
-            total_limit=cfg["REPORT_WINDOW"].get("total_limit", 39),
+            total_limit=cfg["REPORT_WINDOW"].get("total_limit", DEFAULT_TOTAL),
             source_limit=cfg["REPORT_WINDOW"].get("source_limit", 11),
         )
         standalone_groups = [{"titles": g["items"]} for source in (standalone or {}).values() for g in source]

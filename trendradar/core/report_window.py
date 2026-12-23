@@ -138,6 +138,7 @@ def build_window_stats(ctx, now, settings, interests_file=None, sent_keys=()):
 
 
 # 主题编号来自 ai_interests.txt。今日重点独占名额，不在普通板块重复。
+GAMES = "游戏与电竞"
 SECTIONS = {
     "金融市场与宏观经济": (6, (9,)),
     "银行业与财富管理": (4, (16,)),
@@ -146,11 +147,13 @@ SECTIONS = {
     "芯片、算力与前沿科技": (4, (3, 4, 11, 12)),
     "汽车、机器人与新能源": (4, (5, 6, 10)),
     "消费、商业与社会热点": (4, (13, 14)),
+    GAMES: (4, (17,)),
 }
 FEATURED = "今日重点"
+DEFAULT_TOTAL = 5 + sum(quota for quota, _ in SECTIONS.values())
 
 
-def limit_briefing(hotlist, rss, standalone, total_limit=39, source_limit=11):
+def limit_briefing(hotlist, rss, standalone, total_limit=DEFAULT_TOTAL, source_limit=11):
     """按板块分配名额，跨来源轮选，剩余位置用于补充其他有内容的板块。"""
     if total_limit < 1 or source_limit < 1:
         raise ValueError("早报总条数与单来源上限必须为正数")
@@ -199,6 +202,9 @@ def limit_briefing(hotlist, rss, standalone, total_limit=39, source_limit=11):
     featured_sections = set()
     while len(chosen) < min(5, total_limit):
         options = [r for r in pool if available(*r[3:])]
+        # 游戏候选较少时留给专栏，避免唯一一条进入重点后专栏消失。
+        if len({r[4] for r in options if r[2] == GAMES}) <= SECTIONS[GAMES][0]:
+            options = [r for r in options if r[2] != GAMES]
         if not options:
             break
         best = max(options, key=lambda r: (r[2] not in featured_sections,

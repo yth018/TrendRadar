@@ -24,17 +24,18 @@ def group(topic, source, n=8):
 
 def test_numbered_topics_and_section_mapping():
     tags = numbered_topics(Path("config/ai_interests.txt").read_text())
-    assert tags[-1]["tag"] == "银行业与财富管理"
+    assert tags[15]["tag"] == "银行业与财富管理"
+    assert tags[16]["tag"] == "游戏与电竞"
     assert sorted(n for _, ids in SECTIONS.values() for n in ids) == [t["priority"] for t in tags]
 
 
 def test_balanced_sections_and_split_delivery():
-    h = [group(n, f"hot{n}") for n in range(1,17)]
-    r = [group(n, f"feed{n}") for n in range(1,17)]
+    h = [group(n, f"hot{n}") for n in range(1,18)]
+    r = [group(n, f"feed{n}") for n in range(1,18)]
     a,b,c = limit_briefing(h,r,None)
     rows = [t for g in a+b for t in g["titles"]]
-    assert len(rows) == len({t["item_key"] for t in rows}) == 39 and not c
-    assert len({t["topic_id"] for t in rows}) == 16
+    assert len(rows) == len({t["item_key"] for t in rows}) == 43 and not c
+    assert len({t["topic_id"] for t in rows}) == 17
     assert sum(t["featured"] for t in rows) == 5
     assert Counter(t["section"] for t in rows if not t["featured"]) == {k:v[0] for k,v in SECTIONS.items()}
     for size in (4000, 29500):
@@ -42,6 +43,10 @@ def test_balanced_sections_and_split_delivery():
         assert all(len(x.encode()) <= size for x in batches)
         content = "".join(batches)
         assert content.count("今日重点") == 1
+        # 同一板块跨消息时，下一条消息会重印板块标题。
+        games = [t for t in rows if t["section"] == "游戏与电竞" and not t["featured"]]
+        for batch in batches:
+            assert batch.count("游戏与电竞") == int(any(t["title"] in batch for t in games))
         assert all(content.count(t["title"]) == 1 and content.count(t["ai_summary"]) == 1 for t in rows)
 
 
@@ -68,3 +73,15 @@ def test_featured_in_summary_request():
         messages = cls.return_value.chat.call_args.args[0]
         assert "100 到 150" in messages[0]["content"]
         assert [i["featured"] for i in json.loads(messages[1]["content"].split("\n",1)[1])["items"]] == [True,False]
+
+
+def test_single_game_stays_in_dedicated_section_and_empty_section_is_hidden():
+    hot = [group(13, "culture"), group(9, "finance")]
+    game = group(17, "gcores", 1)
+    game["titles"][0]["relevance_score"] = 1.0
+    a, b, _ = limit_briefing(hot, [game], None)
+    assert [(g["word"], g["count"]) for g in b] == [("游戏与电竞", 1)]
+    assert not b[0]["titles"][0]["featured"]
+    assert all(t["topic_id"] != 17 for g in a for t in g["titles"])
+    a, b, _ = limit_briefing(hot, [], None)
+    assert all(g["word"] != "游戏与电竞" for g in a + b)
