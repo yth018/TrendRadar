@@ -844,6 +844,7 @@ class NewsAnalyzer:
         ai_result: Optional[AIAnalysisResult] = None,
         current_results: Optional[Dict] = None,
         schedule: ResolvedSchedule = None,
+        mobile_briefing=None,
     ) -> bool:
         """统一的通知发送逻辑，包含所有判断条件，支持热榜+RSS+联网搜索合并推送+AI分析+独立展示区"""
         has_notification = self._has_notification_configured()
@@ -938,6 +939,7 @@ class NewsAnalyzer:
                 ai_analysis=ai_result,
                 standalone_data=standalone_data,
                 skip_translation=True,
+                mobile_briefing=mobile_briefing,
             )
 
             if not results:
@@ -2048,6 +2050,9 @@ class NewsAnalyzer:
                 report_metadata={"report_type": title},
             )
         directory.mkdir(parents=True, exist_ok=True)
+        from trendradar.report.mobile import make_briefing
+        mobile = make_briefing(cutoff, stats, rss_items, standalone, cfg.get("DISPLAY", {}).get("REGIONS"))
+        (directory / "mobile.html").write_text(mobile.html, encoding="utf-8")
         # 可下载的本次早报预览，不包含任何 webhook 或 API key。
         if html_file:
             shutil.copyfile(html_file, directory / "preview.html")
@@ -2065,7 +2070,7 @@ class NewsAnalyzer:
         try:
             ok = self._send_notification_if_needed(
                 stats, title, "daily", failed_ids=failed_ids,
-                html_file_path=html_file, rss_items=rss_items,
+                html_file_path=html_file, rss_items=rss_items, mobile_briefing=mobile,
                 ai_result=AIAnalysisResult(skipped=True), schedule=schedule, standalone_data=standalone,
             )
         except Exception:

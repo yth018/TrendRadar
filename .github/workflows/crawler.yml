@@ -102,6 +102,11 @@ jobs:
           DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
           WEWORK_WEBHOOK_URL: ${{ secrets.WEWORK_WEBHOOK_URL }}
           WEWORK_MSG_TYPE: ${{ secrets.WEWORK_MSG_TYPE }}
+          BRIEFING_S3_BUCKET: ${{ secrets.BRIEFING_S3_BUCKET }}
+          BRIEFING_S3_REGION: ${{ secrets.BRIEFING_S3_REGION }}
+          BRIEFING_S3_ENDPOINT_URL: ${{ secrets.BRIEFING_S3_ENDPOINT_URL }}
+          BRIEFING_S3_ACCESS_KEY_ID: ${{ secrets.BRIEFING_S3_ACCESS_KEY_ID }}
+          BRIEFING_S3_SECRET_ACCESS_KEY: ${{ secrets.BRIEFING_S3_SECRET_ACCESS_KEY }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
@@ -149,6 +154,7 @@ jobs:
             output/news/
             output/rss/
             output/briefings/
+            !output/briefings/mobile.html
           if-no-files-found: error
           retention-days: 7
           overwrite: true

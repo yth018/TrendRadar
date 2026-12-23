@@ -370,6 +370,7 @@ class NotificationDispatcher:
         skip_translation: bool = False,
         search_items: Optional[List[Dict]] = None,
         search_new_items: Optional[List[Dict]] = None,
+        mobile_briefing=None,
     ) -> Dict[str, bool]:
         """
         分发通知到所有已配置的渠道（支持热榜+RSS+联网搜索合并推送+AI分析+独立展示区）
@@ -435,7 +436,12 @@ class NotificationDispatcher:
             )
 
         # 企业微信
-        if self.config.get("WEWORK_WEBHOOK_URL"):
+        if self.config.get("WEWORK_WEBHOOK_URL") and self.config.get("WEWORK_MSG_TYPE", "").lower() == "news":
+            from .briefing_card import send_briefing_card
+            results["wework"] = send_briefing_card(
+                mobile_briefing, self.config["WEWORK_WEBHOOK_URL"], self.max_accounts
+            )
+        elif self.config.get("WEWORK_WEBHOOK_URL"):
             results["wework"] = self._send_wework(
                 report_data, report_type, update_info, proxy_url, mode, rss_items, rss_new_items,
                 ai_analysis, display_regions, standalone_data,

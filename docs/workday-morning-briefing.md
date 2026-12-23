@@ -58,3 +58,29 @@ GitHub 手动运行 `Get Hot News` 时，`dry_run` 默认开启，使用 `--prev
 关闭 `report.window.enabled` 会回到上游原有报告流程；原有 `daily` 本身仍仅表示当日汇总。需要改推送星期或时间时，继续编辑 `timeline.yaml`；同时修改窗口 `cutoff` 与 Actions 对应触发时间，避免两者不一致。
 
 手动正式发送时关闭 `dry_run` 并开启 `as_daily`，使用当日发送记录及调度窗口。仅关闭 `dry_run` 仍为独立试发，不占用当日正式名额。预览优先。
+
+## 企微图文导读与手机早报
+
+在工作日早报模式下，企微通道可通过 `news` 向内部群机器人发送一张图文卡片。卡片含封面、最多五条重点和全文入口。客户端可能截断描述。手机页合并热榜和 RSS 的同名板块，点标题查看原文，支持折叠、横向导航和日夜切换。正文不可用时保留标题和来源。飞书保持原来的全文格式。企微的 `markdown` 和 `text` 模式仍使用原流程。
+
+### 接入
+
+在 GitHub 仓库 Settings → Secrets and variables → Actions 设置以下 Repository secrets。不要把值写入仓库、截图或聊天。先配置存储和消息类型，最后添加机器人地址。
+
+| 名称 | 内容 |
+| --- | --- |
+| `BRIEFING_S3_BUCKET` | 专用私有桶名称，启用禁止公共访问 |
+| `BRIEFING_S3_REGION` | 桶所在区域，如 `ap-southeast-1`，R2 通常填 `auto` |
+| `BRIEFING_S3_ENDPOINT_URL` | S3 兼容服务的 HTTPS API 端点，不含桶名和对象路径。AWS S3 可留空 |
+| `BRIEFING_S3_ACCESS_KEY_ID` | 仅授权该桶 `briefings/*` 的对象读写凭据 ID |
+| `BRIEFING_S3_SECRET_ACCESS_KEY` | 对应的私密访问密钥 |
+| `WEWORK_MSG_TYPE` | `news` |
+| `WEWORK_WEBHOOK_URL` | 目标企微内部群机器人的完整 HTTPS Webhook 地址，域名为 `qyapi.weixin.qq.com` |
+
+正文与封面按日期和随机目录分别存入 `briefings/YYYY-MM-DD/随机值/`。私有桶须支持 S3 SigV4、浏览器直接打开 HTML、以 HTTPS 读取 PNG。不要开启静态网站公开访问。上传前用无敏感内容的占位文件检查匿名访问，再检查签名读取的正文、图片与 MIME 类型。发现公开读取、重定向、下载附件或内容不一致时不会发送卡片。链接持有人在签发后 7 天内可查看，转发会转交访问权。密钥提前失效或对象删除会缩短有效期。链接到期不会删除对象，可在存储端按需配置不少于 8 天的生命周期策略。早报存储凭据与新闻数据库的 `S3_*` 配置相互独立。
+
+### 验证与异常处理
+
+- `--preview-report` 或 Actions 默认的 `dry_run=true` 会生成 `output/briefings/mobile.html`，不上传对象或发消息。手机页不加入 Actions 归档，本地可直接打开。GitHub 的原有状态归档仍含新闻库、原版预览和发送记录，归档访问权限与对象存储独立。公开仓库的归档不能当作私密空间。
+- 正式早报沿用同日去重。每个不同的机器人地址只请求一次，企微未确认成功时保留原有全渠道结果不明处理，不重复发送已成功的飞书。先核实群内消息和运行日志，不要直接重跑试发。
+- 验收时在企微手机端核对封面、摘要、日期、板块数、原文链接。若企微拦截外部域名或存储端强制下载，需先处理域名与网页访问策略。
