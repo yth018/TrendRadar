@@ -56,3 +56,5 @@ python -m pytest -q
 GitHub 手动运行 `Get Hot News` 时，`dry_run` 默认开启，使用 `--preview-report`。预览位于状态产物的 `briefings/preview.json` 和 `briefings/preview.html`。预览不写入日期发送记录，也不占用当天推送次数。8 点以前预览不会提前生成尚未截止的早报。
 
 关闭 `report.window.enabled` 会回到上游原有报告流程；原有 `daily` 本身仍仅表示当日汇总。需要改推送星期或时间时，继续编辑 `timeline.yaml`；同时修改窗口 `cutoff` 与 Actions 对应触发时间，避免两者不一致。
+
+手动正式发送时关闭 `dry_run` 并开启 `as_daily`，使用当日发送记录及调度窗口。仅关闭 `dry_run` 仍为独立试发，不占用当日正式名额。预览优先。

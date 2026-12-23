@@ -348,3 +348,22 @@ def test_bank_tag_migrates_old_daily_cache_and_reuses_new_classification(tmp_pat
             assert [(t["tag"], t["position"]) for t in result.tags if t["count"]] == [("银行业与财富管理", 16)]
         assert classify_mock.call_count == 1
     storage.cleanup()
+
+
+def test_manual_daily_shares_record_with_cron(tmp_path, monkeypatch):
+    analyzer = _window_analyzer(tmp_path)
+    schedule = SimpleNamespace(push=True, once_push=True, period_key="morning")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_RUN_ID", "1234")
+    monkeypatch.setenv("INPUT_DRY_RUN", "false")
+    monkeypatch.setenv("INPUT_AS_DAILY", "true")
+    stats = [{"word": "科技", "count": 1, "titles": [{"title": "新闻", "item_key": "a"}]}]
+    with patch("trendradar.core.report_window.build_window_stats", return_value=(stats, [])), \
+         patch("trendradar.core.report_window.build_window_standalone", return_value=None), \
+         patch("trendradar.ai.item_summary.enrich_item_summaries"):
+        analyzer._execute_window_report(schedule, [])
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+        analyzer._execute_window_report(schedule, [])
+    analyzer._send_notification_if_needed.assert_called_once()
+    assert read_sent_keys(tmp_path / "briefings") == {"a"}
+    assert not (tmp_path / "briefings/test-deliveries").exists()

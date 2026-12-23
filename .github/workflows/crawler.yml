@@ -20,6 +20,11 @@ on:
         type: boolean
         required: true
         default: true
+      as_daily:
+        description: "非预览时按当日正式早报发送，遵守时段及每日一次限制"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: crawler-${{ github.ref_name }}
@@ -126,6 +131,7 @@ jobs:
           STORAGE_BACKEND: local
           LOCAL_RETENTION_DAYS: 7
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_AS_DAILY: ${{ inputs.as_daily }}
         run: |
           echo "ran=true" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRY_RUN" = "true" ]; then

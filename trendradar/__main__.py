@@ -1975,6 +1975,7 @@ class NewsAnalyzer:
             not preview and cfg["ENABLE_NOTIFICATION"]
             and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
             and os.environ.get("INPUT_DRY_RUN") == "false"
+            and os.environ.get("INPUT_AS_DAILY") != "true"
             and manual_run_id.isdecimal()
         )
         if test_push:
