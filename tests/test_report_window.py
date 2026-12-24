@@ -401,3 +401,19 @@ def test_only_record_items_in_delivered_edition(tmp_path, channel, expected):
     assert read_sent_keys(tmp_path / "briefings") == {t["item_key"] for t in rows}
     doc = analyzer._send_notification_if_needed.call_args.kwargs["mobile_briefing"]
     assert doc.html.count("<article>") == expected
+
+
+@pytest.mark.parametrize("hour", [7, 8])
+def test_preparation_never_delivers_or_overwrites_preview(tmp_path, hour):
+    analyzer = _window_analyzer(tmp_path)
+    analyzer.ctx.config["PREPARE_BRIEFING"] = True
+    analyzer.ctx.get_time.return_value = NOW.replace(hour=hour, minute=55)
+    stats = [{"word":"游戏", "count":1, "titles":[{"title":"新作", "item_key":"x"}]}]
+    schedule = SimpleNamespace(push=hour == 8, once_push=True, period_key="morning")
+    with patch("trendradar.core.report_window.build_window_stats", return_value=(stats, [])), \
+         patch("trendradar.core.report_window.build_window_standalone", return_value=None), \
+         patch("trendradar.ai.item_summary.enrich_item_summaries") as enrich:
+        analyzer._execute_window_report(schedule, [])
+    assert enrich.call_count == int(hour == 7)
+    analyzer._send_notification_if_needed.assert_not_called()
+    assert not list((tmp_path / "briefings").glob("*.json"))

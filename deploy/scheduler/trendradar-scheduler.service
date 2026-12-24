@@ -1,0 +1,12 @@
+[Unit]
+Description=TrendRadar daily GitHub Actions dispatch
+ConditionPathExists=/srv/trendradar/private/scheduler-token
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/trendradar/scheduler
+ExecStart=/usr/bin/python3 -B /srv/trendradar/scheduler/dispatch.py
+TimeoutStartSec=120
+UMask=0077
+MemoryMax=96M
+NoNewPrivileges=true

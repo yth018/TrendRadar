@@ -15,6 +15,14 @@ on:
 
   workflow_dispatch:
     inputs:
+      prepare:
+        description: "仅预处理早报并缓存有效摘要，绝不推送"
+        type: boolean
+        default: false
+      dispatch_day:
+        description: "VPS 调度日期（北京时间，跨日排队时跳过）"
+        type: string
+        default: ""
       dry_run:
         description: "仅抓取并生成报告，不发送通知"
         type: boolean
@@ -138,10 +146,18 @@ jobs:
           STORAGE_BACKEND: local
           LOCAL_RETENTION_DAYS: 7
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PREPARE: ${{ inputs.prepare }}
+          DISPATCH_DAY: ${{ inputs.dispatch_day }}
           INPUT_AS_DAILY: ${{ inputs.as_daily }}
         run: |
+          if [ -n "$DISPATCH_DAY" ] && [ "$DISPATCH_DAY" != "$(TZ=Asia/Shanghai date +%F)" ]; then
+            echo "跨日的调度请求已跳过"
+            exit 0
+          fi
           echo "ran=true" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRY_RUN" = "true" ]; then
+          if [ "$INPUT_PREPARE" = "true" ]; then
+            uv run python -m trendradar --prepare-briefing
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRY_RUN" = "true" ]; then
             uv run python -m trendradar --preview-report
           else
             uv run python -m trendradar

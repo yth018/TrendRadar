@@ -1964,7 +1964,8 @@ class NewsAnalyzer:
         from trendradar.ai.item_summary import enrich_item_summaries
 
         cfg = self.ctx.config
-        preview = cfg.get("PREVIEW_REPORT", False)
+        preparing = cfg.get("PREPARE_BRIEFING", False)
+        preview = preparing or cfg.get("PREVIEW_REPORT", False)
         if self.filter_method != "ai":
             raise ValueError("report.window 当前需要 filter.method=ai")
         now = self.ctx.get_time()
@@ -1998,7 +1999,10 @@ class NewsAnalyzer:
                 print("[早报] 今天已有发送记录或待核实的发送尝试，跳过")
                 return None
 
-        if now < cutoff:
+        if preparing and (now >= cutoff or now.weekday() >= 5 or record.exists()):
+            print("[早报] 已过预处理时间或已有发送记录，跳过预处理")
+            return None
+        if not preparing and now < cutoff:
             print("[早报] 尚未到内容截止时间，继续静默采集")
             return None
         stats, rss_items = build_window_stats(
@@ -2030,9 +2034,15 @@ class NewsAnalyzer:
             summary_cfg.get("ENABLED", False) and summary_cfg.get("ITEM_SUMMARIES", False)
         )
         if item_summaries_enabled:
-            enrich_item_summaries(
-                stats + (standalone_groups or []), rss_items or [], ai_config=cfg.get("AI", {})
+            from trendradar.ai.briefing_cache import enrich_with_cache
+            enrich_with_cache(
+                stats + standalone_groups, rss_items or [], ai_config=cfg.get("AI", {}),
+                path=directory / "analysis" / f"{cutoff.date()}.json",
+                enrich=enrich_item_summaries, preparing=preparing,
             )
+        if preparing:
+            print("[早报] 预处理结束，未发送通知")
+            return None
         summary_note = AIAnalysisResult(
             skipped=True,
             error=("本轮采用逐条内容分析，未生成整份趋势分析。" if item_summaries_enabled
@@ -2184,6 +2194,7 @@ def main():
     parser.add_argument("--test-notification", action="store_true", help="发送测试通知到已配置渠道")
 
     parser.add_argument("--no-notify", action="store_true", help="采集分析但不发送通知")
+    parser.add_argument("--prepare-briefing", action="store_true", help="提前缓存早报逐条分析，不发送通知")
     parser.add_argument("--preview-report", action="store_true", help="生成早报预览，不发送通知或记录发送状态")
     args = parser.parse_args()
 
@@ -2196,7 +2207,8 @@ def main():
             return
 
         config = load_config()
-        if args.no_notify or args.preview_report:
+        config["PREPARE_BRIEFING"] = args.prepare_briefing
+        if args.no_notify or args.preview_report or args.prepare_briefing:
             config["ENABLE_NOTIFICATION"] = False
         config["PREVIEW_REPORT"] = args.preview_report
         debug_mode = config.get("DEBUG", False) or config.get("REPORT_WINDOW", {}).get("enabled", False)
