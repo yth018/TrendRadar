@@ -22,6 +22,7 @@ def enrich_with_cache(hot, rss, *, path, ai_config, enrich, preparing=False):
                 key = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
                 if key in cache:
                     row.update({k: cache[key][k] for k in fields})
+                    row["read_status"] = cache[key].get("read_status", "cached")
                 else:
                     titles.append(row)
                     pending.append((key, row))
@@ -35,8 +36,9 @@ def enrich_with_cache(hot, rss, *, path, ai_config, enrich, preparing=False):
         enrich(remaining_hot, remaining_rss, ai_config=ai_config)
     if preparing:
         for key, row in pending:
-            if row.get("summary_basis") in ("article", "rss_summary"):
+            if row.get("summary_basis") in ("article", "rss_summary", "discussion"):
                 cache[key] = {k: row[k] for k in fields}
+                cache[key]["read_status"] = row.get("read_status", "cached")
         path.parent.mkdir(parents=True, exist_ok=True)
         for old in path.parent.glob("????-??-??.json"):
             if old.stem < path.stem:

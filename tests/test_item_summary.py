@@ -36,6 +36,15 @@ class ItemSummaryTests(unittest.TestCase):
             {"content": BODY, "url": item["url"], "status": "ok"} for item in items
         ]
 
+    def test_discussion_is_labelled_in_request_and_display(self):
+        self.reader.side_effect = lambda items: [{"content":BODY, "status":"ok", "method":"discussion"}]
+        item = {"title":"新闻讨论"}
+        enrich_item_summaries([{"titles":[item]}], None, ai_config={})
+        request = json.loads(self.client.chat.call_args.args[0][1]["content"].split("：\n", 1)[1])
+        self.assertEqual(request["items"][0]["source_basis"], "discussion")
+        self.assertEqual(item["summary_basis"], "discussion")
+        self.assertTrue(item["ai_summary"].startswith("社区讨论（未读到原文）："))
+
     def test_body_not_title_is_sent_and_evidence_is_preserved(self):
         item = {"title": "公司发布季度业绩", "url": "https://example.invalid/report"}
         enrich_item_summaries([{"titles": [item]}], None, ai_config={})
@@ -138,7 +147,7 @@ class ItemSummaryTests(unittest.TestCase):
         enrich_item_summaries([{"titles": items}], None, ai_config={})
         self.assertEqual(self.client.chat.call_count, 2)
         self.assertEqual(items[0]["summary_basis"], "unavailable")
-        self.assertEqual(items[0]["ai_summary"], "正文暂不可读，未生成内容分析。")
+        self.assertIn("未通过内容分析", items[0]["ai_summary"])
 
     def test_later_batch_failure_degrades_only_that_batch(self):
         self.client.chat.side_effect = [response(entry()), RuntimeError("secret-url")]

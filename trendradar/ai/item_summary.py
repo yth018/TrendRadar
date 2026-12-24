@@ -18,7 +18,7 @@ _SYSTEM_PROMPT = """你负责阅读新闻内容，生成中文内容分析简述
 先判断材料是否包含与标题对应的实质内容。只有标题、导航/推荐列表、登录/验证码/付费提示，或正文与标题不符时，usable 必须为 false，summary 和 evidence 留空。
 可用时，featured 为 true 的今日重点写 100 到 150 个汉字，说明关键事实、数据、影响对象和有材料支持的影响或限制。其余每条一句、约 40 到 60 个汉字，优先写关键事实、数字或最新变化。材料不足可缩短，省去标题复述和泛泛的影响判断。
 分析必须由所给材料支持，不能补充外部事实；自行推断须使用“可能”“意味着”等措辞并保持克制，无足够依据时不强行推断。不作投资建议。
-若材料为评论/问答，明确是作者或回答者的观点，不将其当作已证实事实。若 source_basis 为 rss_summary，只能分析来源摘要，不得声称读过完整正文。
+若 source_basis 为 discussion，只能概述与标题有关的讨论，明确归因于评论者，不得当作新闻事实或声称已读原文，讨论无关时 usable 必须为 false。若材料为评论/问答，明确是作者或回答者的观点，不将其当作已证实事实。若 source_basis 为 rss_summary，只能分析来源摘要，不得声称读过完整正文。
 同时给出一段材料中的连续原文作为 evidence，长度 20 到 120 个字符，逐字复制，不能改写或拼接。依据必须来自 content，不得仅引用标题。
 严格返回 JSON 对象：{"items":[{"id":"原请求ID","usable":true,"summary":"内容分析简述","evidence":"连续原文"}]}。
 每个输入 ID 必须恰好返回一次，不得输出 JSON 以外的文字。"""
@@ -162,9 +162,11 @@ def enrich_item_summaries(
         raise ItemSummaryError("正文读取结果数量不完整")
     request_items = []
     for index, (entry, article) in enumerate(zip(news, contents), start=1):
+        entry["read_status"] = article.get("method") or article.get("reason") or article["status"]
         body = article.get("content", "") if article.get("status") == "ok" else ""
         if body:
-            entry.update(content=body, summary_basis="article", analysis_url=article.get("url") or entry["url"])
+            basis = "discussion" if article.get("method") == "discussion" else "article"
+            entry.update(content=body, summary_basis=basis, analysis_url=article.get("url") or entry["url"])
         elif len(_normalize_text(entry["rss_summary"])) >= 80:
             entry.update(content=entry["rss_summary"][:14000], summary_basis="rss_summary", analysis_url=entry["url"])
         else:
@@ -182,17 +184,26 @@ def enrich_item_summaries(
         results.update(_request_batch_summaries(client, batch, label))
         print(f"[内容分析] 已完成 {min(start + batch_size, len(request_items))}/{len(request_items)} 条")
 
-    counts = {"article": 0, "rss_summary": 0, "unavailable": 0}
+    counts = {"article": 0, "discussion": 0, "rss_summary": 0, "unavailable": 0}
     for index, entry in enumerate(news, start=1):
         result = results.get(f"news_{index:06d}")
         basis = entry["summary_basis"] if result else "unavailable"
-        label = "内容分析：" if basis == "article" else "来源摘要分析："
-        summary = label + result[0] if result else _UNAVAILABLE
+        label = {"article": "内容分析：", "discussion": "社区讨论（未读到原文）：",
+                 "rss_summary": "来源摘要分析："}.get(basis, "")
+        if result:
+            summary = label + result[0]
+        elif entry["content"]:
+            summary = "材料未通过内容分析或证据校验，未生成摘要。"
+        else:
+            summary = _UNAVAILABLE
         counts[basis] += 1
         for item in entry["records"]:
             item["ai_summary"] = summary
             item["summary_basis"] = basis
+            item["read_status"] = entry["read_status"]
             item["analysis_url"] = entry["analysis_url"]
             item["summary_evidence"] = result[1] if result else ""
-    print(f"[内容分析] 正文 {counts['article']} 条，来源摘要 {counts['rss_summary']} 条，不可读 {counts['unavailable']} 条")
+    missing = len(news) - len(request_items)
+    print(f"[内容分析] 无材料 {missing} 条，分析或证据未通过 {counts['unavailable'] - missing} 条")
+    print(f"[内容分析] 正文 {counts['article']} 条，来源摘要 {counts['rss_summary']} 条，社区讨论 {counts['discussion']} 条，无有效摘要 {counts['unavailable']} 条")
     return None
